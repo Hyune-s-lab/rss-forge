@@ -23,9 +23,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      broken: ${{ steps.check.outputs.broken }}
     steps:
       - uses: actions/checkout@v4
 
@@ -68,11 +67,9 @@ jobs:
         with:
           path: public
 
-      - id: deploy
-        uses: actions/deploy-pages@v4
-
-      # 수집이 깨지면 조용히 빈 피드가 나가지 않도록 마지막에 빨간 X 를 낸다.
-      - name: Fail if any site broke
+      # 수집이 깨진 사이트를 기록해 둔다. 실패 처리는 배포가 끝난 뒤 deploy job 에서 한다.
+      - name: Check broken sites
+        id: check
         run: |
           if [ -f .failures ]; then
             {
@@ -81,5 +78,24 @@ jobs:
               cat .failures
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+            echo "broken=true" >> "$GITHUB_OUTPUT"
           fi
+
+  # 배포를 별도 job 으로 둔다. 같은 job 에서 업로드 직후 배포하면
+  # 방금 올린 아티팩트가 아직 조회되지 않아 "No artifacts named github-pages" 로 간헐 실패한다.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      # 수집이 깨지면 조용히 빈 피드가 나가지 않도록 마지막에 빨간 X 를 낸다.
+      - name: Fail if any site broke
+        if: needs.build.outputs.broken == 'true'
+        run: |
+          echo "수집 실패한 사이트가 있다. build job 의 요약을 본다."
+          exit 1
